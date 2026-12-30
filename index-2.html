@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>دوربین ایکس‌ری</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:Tahoma,system-ui,sans-serif;color:#fff}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+video{position:fixed;width:2px;height:2px;opacity:0}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center;background:#0d0818}
+#start h1{margin:0;font-size:2rem}
+#start p{margin:0;max-width:34ch;line-height:1.9;color:#cbbfe6}
+button{font:inherit;border:1px solid #d9c8ff;border-radius:999px;padding:12px 24px;background:#2a1650;color:#fff}
+#bar{position:fixed;bottom:0;left:0;right:0;display:none;justify-content:center;gap:10px;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
+</style>
+</head>
+<body>
+<video id="v" playsinline muted autoplay></video>
+<canvas id="c"></canvas>
+<div id="start">
+  <h1>دوربین ایکس‌ری</h1>
+  <p>دست‌هایت را جلوی دوربین بگیر. با هر دو دست انگشت شست و اشاره را به هم بچسبان و از هم دور کن تا پنجره‌ی ایکس‌ری بسازی.</p>
+  <button id="go" hidden>تلاش دوباره</button>
+  <p id="msg" role="status"></p>
+</div>
+<div id="bar">
+  <button id="all">ایکس‌ری کل صفحه</button>
+  <button id="face">پنجره روی صورت</button>
+  <button id="flip">چرخش دوربین</button>
+</div>
+<script type="module">
+const $=id=>document.getElementById(id), v=$('v'), c=$('c'), g=c.getContext('2d');
+const CDN='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const M='https://storage.googleapis.com/mediapipe-models/';
+let faceAI,handAI,stream,facing='user',full=false,win=null,last=-1,faces=[],hands=[];
+
+async function load(){
+  const T=await import(CDN+'/vision_bundle.mjs');
+  const fs=await T.FilesetResolver.forVisionTasks(CDN+'/wasm');
+  const make=async(K,path,extra)=>{
+    const o=d=>({baseOptions:{modelAssetPath:M+path,delegate:d},runningMode:'VIDEO',...extra});
+    try{return await K.createFromOptions(fs,o('GPU'))}catch{return K.createFromOptions(fs,o('CPU'))}
+  };
+  faceAI=await make(T.FaceLandmarker,'face_landmarker/face_landmarker/float16/1/face_landmarker.task',{numFaces:1});
+  handAI=await make(T.HandLandmarker,'hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',{numHands:2});
+}
+async function camera(){
+  stream?.getTracks().forEach(t=>t.stop());
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720}},audio:false});
+  v.srcObject=stream; await v.play();
+}
+$('go').onclick=async()=>{
+  $('go').disabled=true; $('go').hidden=true; $('msg').textContent='در حال آماده‌سازی، چند ثانیه صبر کن…';
+  try{
+    await camera(); if(!handAI) await load();
+    $('start').style.display='none'; $('bar').style.display='flex'; requestAnimationFrame(frame);
+  }catch(e){
+    $('go').disabled=false; $('go').hidden=false;
+    $('msg').textContent=e.name==='NotAllowedError'?'اجازه‌ی دوربین داده نشد. از تنظیمات مرورگر اجازه بده و دوباره بزن.':'راه‌اندازی نشد. سایت را با آدرس https در Safari یا Chrome باز کن و اینترنت را چک کن.';
+  }
+};
+$('all').onclick=()=>full=!full;
+$('face').onclick=()=>{win=null;full=false};
+$('flip').onclick=async()=>{facing=facing==='user'?'environment':'user';win=null;try{await camera()}catch{facing='user';await camera()}};
+
+const line=(pts,w,col)=>{g.beginPath();pts.forEach((p,i)=>i?g.lineTo(p.x,p.y):g.moveTo(p.x,p.y));g.lineWidth=w;g.strokeStyle=col;g.stroke()};
+const poly=(pts,col)=>{g.beginPath();pts.forEach(p=>g.lineTo(p.x,p.y));g.closePath();g.fillStyle=col;g.fill()};
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const mix=(a,b,t)=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
+const BONE='rgba(240,232,255,.92)', GLOW='rgba(170,120,255,.35)', DARK='rgba(20,5,45,.92)';
+
+const OVAL=[10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109];
+const EYES=[[33,246,161,160,159,158,157,173,133,155,154,153,145,144,163,7],[362,398,384,385,386,387,388,466,263,249,390,373,374,380,381,382]];
+
+function skull(f){
+  const at=a=>a.map(i=>f[i]), W=dist(f[234],f[454]);
+  const top=mix(f[152],f[10],1.18);
+  const shape=at(OVAL); shape[0]=top; shape[1]=mix(f[152],f[338],1.17); shape[35]=mix(f[152],f[109],1.17);
+  poly(shape,'rgba(190,160,235,.6)');
+  line([...shape,shape[0]],W*.05,GLOW); line([...shape,shape[0]],W*.015,BONE);
+  for(const e of EYES){
+    const pts=at(e), m=pts.reduce((s,p)=>({x:s.x+p.x/pts.length,y:s.y+p.y/pts.length}),{x:0,y:0});
+    const big=pts.map(p=>({x:m.x+(p.x-m.x)*1.5,y:m.y+(p.y-m.y)*2.6}));
+    poly(big,DARK); line([...big,big[0]],W*.018,BONE);
+  }
+  poly(at([195,129,98,2,327,358]),DARK);
+  poly(at([61,40,37,0,267,270,291,321,314,17,84,91]),DARK);
+  for(const row of [[61,185,40,39,37,0,267,269,270,409,291],[61,146,91,181,84,17,314,405,321,375,291]]){
+    const down=row[5]===0?1:-1, len=W*.065;
+    const ux=(f[152].x-f[10].x), uy=(f[152].y-f[10].y), n=Math.hypot(ux,uy);
+    for(let i=1;i<10;i++){
+      const p=f[row[i]], q={x:p.x+ux/n*len*down,y:p.y+uy/n*len*down};
+      g.lineCap='butt'; line([p,q],W*.042,BONE); g.lineCap='round';
+    }
+  }
+  line(at([127,116,205]),W*.025,BONE); line(at([356,345,425]),W*.025,BONE);
+  line(at([132,172,136,150,176,152,400,379,365,397,361]),W*.03,BONE);
+}
+
+function handBones(h){
+  const s=dist(h[0],h[9]);
+  line([h[0],h[5],h[9],h[13],h[17],h[0]],s*.3,'rgba(190,160,235,.35)');
+  const bone=(a,b,w)=>{
+    const p=mix(a,b,.1), q=mix(a,b,.9);
+    line([p,q],w*2,GLOW); line([p,q],w*.65,BONE);
+    for(const k of [p,q]){g.beginPath();g.arc(k.x,k.y,w*.55,0,7);g.fillStyle=BONE;g.fill()}
+  };
+  for(let f=0;f<5;f++){
+    const b=1+f*4, chain=[h[0],h[b],h[b+1],h[b+2],h[b+3]];
+    for(let i=0;i<4;i++) bone(chain[i],chain[i+1],s*(.11-i*.018));
+  }
+}
+
+function frame(){
+  requestAnimationFrame(frame);
+  if(v.readyState<2) return;
+  const d=Math.min(devicePixelRatio,2), W=innerWidth, H=innerHeight;
+  if(c.width!==Math.round(W*d)||c.height!==Math.round(H*d)){c.width=Math.round(W*d);c.height=Math.round(H*d);win=null}
+  g.setTransform(d,0,0,d,0,0);
+  const k=Math.max(W/v.videoWidth,H/v.videoHeight), vw=v.videoWidth*k, vh=v.videoHeight*k, ox=(W-vw)/2, oy=(H-vh)/2;
+  const mirror=facing==='user';
+  g.save(); if(mirror){g.translate(W,0);g.scale(-1,1)} g.drawImage(v,ox,oy,vw,vh); g.restore();
+  const map=l=>l.map(p=>{const x=ox+p.x*vw;return{x:mirror?W-x:x,y:oy+p.y*vh}});
+  if(v.currentTime!==last){
+    last=v.currentTime; const t=performance.now();
+    faces=faceAI.detectForVideo(v,t).faceLandmarks.map(map);
+    hands=handAI.detectForVideo(v,t).landmarks.map(map);
+  }
+  const pinch=hands.filter(h=>dist(h[4],h[8])<dist(h[0],h[9])*.35).map(h=>mix(h[4],h[8],.5));
+  if(pinch.length===2){
+    const [a,b]=pinch;
+    win={x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),w:Math.abs(a.x-b.x),h:Math.abs(a.y-b.y)};
+  }
+  const box=(pts,pad)=>{
+    const xs=pts.map(p=>p.x), ys=pts.map(p=>p.y), x=Math.min(...xs)-pad, y=Math.min(...ys)-pad;
+    return{x,y,w:Math.max(...xs)+pad-x,h:Math.max(...ys)+pad-y};
+  };
+  const boxes=hands.map(h=>box(h,dist(h[0],h[9])*.25));
+  if(win) boxes.push(win); else if(faces[0]) boxes.push(box(faces[0],dist(faces[0][234],faces[0][454])*.25));
+  if(full) boxes.splice(0,boxes.length,{x:0,y:0,w:W,h:H});
+
+  g.save(); g.beginPath(); boxes.forEach(r=>g.rect(r.x,r.y,r.w,r.h)); g.clip();
+  g.fillStyle='rgba(30,10,60,.28)'; g.fillRect(0,0,W,H);
+  g.lineCap=g.lineJoin='round';
+  faces.forEach(skull); hands.forEach(handBones);
+  g.restore();
+
+  if(!full) for(const r of boxes){
+    g.lineWidth=1; g.strokeStyle='rgba(255,255,255,.3)'; g.strokeRect(r.x,r.y,r.w,r.h);
+    const n=Math.min(18,r.w/3,r.h/3);
+    for(const [x,y,sx,sy] of [[r.x,r.y,1,1],[r.x+r.w,r.y,-1,1],[r.x,r.y+r.h,1,-1],[r.x+r.w,r.y+r.h,-1,-1]])
+      line([{x:x+n*sx,y},{x,y},{x,y:y+n*sy}],2.5,'#fff');
+  }
+}
+$('go').onclick();
+</script>
+</body>
+</html>
