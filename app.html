@@ -1,0 +1,100 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>X-ray</title>
+<style>
+body{margin:0;background:#000;overflow:hidden;color:#fff;font-family:system-ui;direction:rtl}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+video{position:fixed;width:2px;height:2px;opacity:0}
+#msg{position:fixed;top:45%;width:100%;text-align:center}
+button{position:fixed;bottom:30px;padding:11px 20px;border-radius:30px;border:1px solid #fff8;background:#0008;color:#fff;font:inherit}
+</style>
+<video id="v" playsinline muted autoplay></video>
+<canvas id="c"></canvas>
+<div id="msg">در حال آماده‌سازی…</div>
+<button id="clear" style="right:20px">پاک کردن مربع</button>
+<button id="flip" style="left:20px">چرخش دوربین</button>
+<script type="module">
+const $=id=>document.getElementById(id),v=$('v'),c=$('c'),g=c.getContext('2d');
+const CDN='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+let ai,stream,facing='user',last=-1,hands=[],win,anchor,pen,grab,n=0,lost=0,both=false;
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const mix=(a,b,t)=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
+const rect=(a,b)=>({x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),w:Math.abs(a.x-b.x),h:Math.abs(a.y-b.y)});
+const reset=()=>{win=anchor=pen=grab=null;n=lost=0;both=false};
+async function camera(){
+  stream?.getTracks().forEach(t=>t.stop());
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720}}});
+  v.srcObject=stream;await v.play();
+}
+function gestures(){
+  const fist=h=>[[8,5],[12,9],[16,13],[20,17]].every(([t,m])=>dist(h[t],h[0])<dist(h[m],h[0])*1.2);
+  const pins=hands.filter(h=>!fist(h)&&dist(h[4],h[8])<dist(h[0],h[9])*(anchor||both?.5:.3)).map(h=>mix(h[4],h[8],.5));
+  const f=win&&hands.filter(fist).map(h=>h[9]).find(p=>grab?dist(p,grab)<150:p.x>win.x-50&&p.x<win.x+win.w+50&&p.y>win.y-50&&p.y<win.y+win.h+50);
+  if(f){if(grab){win.x+=f.x-grab.x;win.y+=f.y-grab.y}grab=f;anchor=null;return}
+  grab=null;
+  if(pins.length===2){both=true;anchor=null;win=rect(...pins);return}
+  if(both){if(!pins.length)both=false;return}
+  const p=anchor?pins.find(q=>dist(q,pen)<200):pins[0];
+  if(p){
+    lost=0;
+    if(!anchor){if(++n<3)return;anchor=p}
+    pen=p;win=rect(anchor,p);
+  }else{
+    n=0;
+    if(anchor&&++lost>4){if(win.w<40||win.h<40)win=null;anchor=null}
+  }
+}
+const dot=(p,r)=>{g.beginPath();g.arc(p.x,p.y,r,0,7);g.fill();g.stroke()};
+function bone(a,b,w){
+  const p=mix(a,b,.12),q=mix(a,b,.88),l=dist(p,q)||1,x=-(q.y-p.y)/l*w,y=(q.x-p.x)/l*w,m=mix(p,q,.5);
+  g.beginPath();g.moveTo(p.x+x,p.y+y);
+  g.quadraticCurveTo(m.x+x*.2,m.y+y*.2,q.x+x*.85,q.y+y*.85);
+  g.lineTo(q.x-x*.85,q.y-y*.85);
+  g.quadraticCurveTo(m.x-x*.2,m.y-y*.2,p.x-x,p.y-y);
+  g.closePath();g.fill();g.stroke();
+  dot(p,w*.85);dot(q,w*.75);
+}
+function skeleton(h){
+  const s=dist(h[0],h[9]);
+  for(let f=0;f<5;f++){
+    const b=1+f*4,k=[h[0],h[b],h[b+1],h[b+2],h[b+3]];
+    for(let i=0;i<4;i++)bone(k[i],k[i+1],s*(.085-i*.012));
+  }
+  for(const i of [1,5,9,13,17])dot(mix(h[0],h[i],.2),s*.08);
+  const end=mix(h[0],h[9],-.8),l=dist(h[5],h[17])||1,x=(h[17].x-h[5].x)/l*s*.13,y=(h[17].y-h[5].y)/l*s*.13;
+  for(const d of [-1,1])bone({x:h[0].x+x*d,y:h[0].y+y*d},{x:end.x+x*d,y:end.y+y*d},s*.1);
+}
+function frame(){
+  requestAnimationFrame(frame);
+  if(v.readyState<2)return;
+  const d=Math.min(devicePixelRatio,2),W=innerWidth,H=innerHeight;
+  if(c.width!==Math.round(W*d)||c.height!==Math.round(H*d)){c.width=Math.round(W*d);c.height=Math.round(H*d);reset()}
+  g.setTransform(d,0,0,d,0,0);
+  const k=Math.max(W/v.videoWidth,H/v.videoHeight),vw=v.videoWidth*k,vh=v.videoHeight*k,ox=(W-vw)/2,oy=(H-vh)/2,mir=facing==='user';
+  g.save();if(mir){g.translate(W,0);g.scale(-1,1)}g.drawImage(v,ox,oy,vw,vh);g.restore();
+  if(!ai)return;
+  if(v.currentTime!==last){
+    last=v.currentTime;
+    hands=ai.detectForVideo(v,performance.now()).landmarks.map(h=>h.map(p=>{const x=ox+p.x*vw;return{x:mir?W-x:x,y:oy+p.y*vh}}));
+    gestures();
+  }
+  if(!win)return;
+  g.save();g.beginPath();g.rect(win.x,win.y,win.w,win.h);g.clip();
+  g.fillStyle='rgba(0,15,35,.45)';g.fillRect(0,0,W,H);
+  g.fillStyle='#fff';g.strokeStyle='#9aa4b2';g.lineWidth=1;
+  hands.forEach(skeleton);
+  g.restore();
+  g.strokeStyle=grab?'#7fe0ff':'#fff';g.lineWidth=2;g.strokeRect(win.x,win.y,win.w,win.h);
+}
+$('clear').onclick=reset;
+$('flip').onclick=async()=>{facing=facing==='user'?'environment':'user';reset();await camera()};
+try{
+  await camera();frame();
+  const T=await import(CDN+'/vision_bundle.mjs');
+  const fs=await T.FilesetResolver.forVisionTasks(CDN+'/wasm');
+  const make=d=>T.HandLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:d},runningMode:'VIDEO',numHands:2});
+  ai=await make('GPU').catch(()=>make('CPU'));
+  $('msg').remove();
+}catch(e){$('msg').textContent='خطا: '+e.message}
+</script>
