@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+fetch('pro.html',{cache:'no-store'})
+.then(r=>{if(!r.ok)throw 0;return r.text()})
+.then(t=>{
+  const changes=[
+    ['rgba(214,208,240,','rgba(255,255,255,'],
+    ['rgb(170,160,215)','rgb(235,235,235)'],
+    ['rgba(90,75,150,','rgba(150,150,150,'],
+    ['#a98bff','#ffffff'],
+    ['if(face)skull(face);',''],
+    ['if(body)bodyBones(body);',''],
+    ['if(faceAI)','if(0)'],
+    ['if(poseAI)','if(0)'],
+    ["faceAI=await make(T.FaceLandmarker,'face_landmarker/face_landmarker/float16/1/face_landmarker.task');",''],
+    ["poseAI=await make(T.PoseLandmarker,'pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task');",'']
+  ];
+  for(const [a,b] of changes)t=t.replaceAll(a,b);
+  document.open();document.write(t);document.close();
+})
+.catch(()=>document.body.textContent='pro.html پیدا نشد');
+</script>
