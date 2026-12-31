@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+fetch('pro.html',{cache:'no-store'})
+.then(r=>{if(!r.ok)throw 0;return r.text()})
+.then(t=>{
+  const changes=[
+    ['rgba(214,208,240,','rgba(255,255,255,'],
+    ['rgb(170,160,215)','rgb(235,235,235)'],
+    ['rgba(245,240,255,','rgba(255,255,255,'],
+    ['rgba(90,75,150,','rgba(150,150,150,'],
+    ['#a98bff','#ffffff'],
+    ['if(face)skull(face);',''],
+    ['if(faceAI)','if(0)'],
+    ['[13,15,1],[14,16,1],','']
+  ];
+  for(const [a,b] of changes)t=t.replaceAll(a,b);
+  document.open();document.write(t);document.close();
+})
+.catch(()=>document.body.textContent='pro.html پیدا نشد');
+</script>
