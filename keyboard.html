@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>کیبورد چشمی</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:flex;flex-direction:column;gap:10px;padding:10px;background:#0b1020;color:#eef;font-family:Tahoma,system-ui}
+#top{display:flex;gap:10px;height:28vh}
+textarea{flex:1;border-radius:14px;border:1px solid #2b3560;background:#121a33;color:#fff;font-size:28px;padding:14px;resize:none}
+#cam{position:relative;height:100%;aspect-ratio:4/3;border-radius:14px;overflow:hidden;background:#000;transform:scaleX(-1)}
+video,#pts{position:absolute;inset:0;width:100%;height:100%}
+#side{width:220px;display:flex;flex-direction:column;justify-content:center;gap:8px;font-size:14px}
+#kb{flex:1;display:flex;flex-direction:column;gap:12px}
+.row{flex:1;display:flex;gap:12px}
+.key{flex:1;border:4px solid transparent;border-radius:16px;background:#1a2446;color:#fff;font:bold 30px Tahoma;cursor:pointer}
+.key.wide{flex:2;font-size:20px}
+.key.hover{border-color:#2f9bff;box-shadow:0 0 22px #2f9bff;background:#20376f}
+.key.done{background:#2f9bff}
+button.ui{padding:9px;border-radius:10px;border:0;background:#2f9bff;color:#fff;font:inherit;cursor:pointer}
+input{width:100%}
+#cal{position:fixed;inset:0;background:#070a16f5;display:none;z-index:5}
+#dot{position:absolute;width:34px;height:34px;margin:-17px;border-radius:50%;background:#2f9bff;border:8px solid #fff}
+#info{position:absolute;top:35%;width:100%;text-align:center;font-size:22px}
+#gaze{position:fixed;width:18px;height:18px;margin:-9px;border-radius:50%;background:#2f9bff88;pointer-events:none;display:none;z-index:3}
+</style>
+</head>
+<body>
+<div id="top">
+  <textarea id="out" readonly dir="auto"></textarea>
+  <div id="cam"><video id="v" playsinline muted></video><canvas id="pts"></canvas></div>
+  <div id="side">
+    <div id="status">در حال آماده‌سازی…</div>
+    <button class="ui" id="start" disabled>شروع کالیبراسیون</button>
+    <label>حساسیت نگاه<input type="range" id="sg" min="4" max="40" value="14"></label>
+    <label>حساسیت پلک<input type="range" id="sb" min="20" max="75" value="45"></label>
+  </div>
+</div>
+<div id="kb"></div>
+<div id="cal"><div id="info"></div><div id="dot"></div></div>
+<div id="gaze"></div>
+<script type="module">
+const $=id=>document.getElementById(id),v=$('v'),pts=$('pts'),g=pts.getContext('2d');
+const FA=['ضصثقفغعهخحج','شسیبلاتنمکگ','ظطزرذدپوچژآ'];
+const EN=['QWERTYUIOP','ASDFGHJKL','ZXCVBNM.,?'];
+let lang='fa',hover=null,ai,W=null,S=null,cal=null,gx=innerWidth/2,gy=innerHeight/2;
+let closedAt=0,cool=0,last=-1;
+
+function build(){
+  $('kb').innerHTML='';hover=null;
+  const rows=(lang==='fa'?FA:EN).map(r=>[...r]);
+  rows.push(['فاصله','پاک کردن','Enter',lang==='fa'?'English':'فارسی','کالیبره']);
+  rows.forEach((r,i)=>{
+    const d=document.createElement('div');d.className='row';d.dir=lang==='fa'?'rtl':'ltr';
+    for(const k of r){
+      const b=document.createElement('button');b.className='key'+(i===3?' wide':'');
+      b.textContent=k;b.onclick=()=>press(b);d.append(b);
+    }
+    $('kb').append(d);
+  });
+}
+function press(b){
+  const k=b.textContent,o=$('out');
+  b.classList.remove('hover');b.classList.add('done');setTimeout(()=>b.classList.remove('done'),250);
+  if(k==='فاصله')o.value+=' ';
+  else if(k==='پاک کردن')o.value=o.value.slice(0,-1);
+  else if(k==='Enter')o.value+='\n';
+  else if(k==='English'||k==='فارسی'){lang=lang==='fa'?'en':'fa';build()}
+  else if(k==='کالیبره')calibrate();
+  else o.value+=k;
+  o.scrollTop=o.scrollHeight;hover=null;
+}
+
+function features(f){
+  const d=(a,b)=>({x:(b.x-a.x)*v.videoWidth,y:(b.y-a.y)*v.videoHeight});
+  const eye=(a,b,iris)=>{
+    const u=d(f[a],f[b]),l=Math.hypot(u.x,u.y),m={x:(f[a].x+f[b].x)/2,y:(f[a].y+f[b].y)/2},p=d(m,f[iris]);
+    return[(p.x*u.x+p.y*u.y)/l/l,(p.y*u.x-p.x*u.y)/l/l];
+  };
+  return{a:eye(33,133,468),b:eye(362,263,473),ex:d(f[33],f[263])};
+}
+function vector(f,bs){
+  const{a,b,ex}=features(f),l=Math.hypot(ex.x,ex.y);
+  const x=(a[0]+b[0])/2,y=(a[1]+b[1])/2;
+  const mx=(f[33].x+f[263].x)/2,my=(f[33].y+f[263].y)/2;
+  const nx=(f[1].x-mx)*v.videoWidth/l,ny=(f[1].y-my)*v.videoHeight/l;
+  const down=(bs.eyeLookDownLeft+bs.eyeLookDownRight-bs.eyeLookUpLeft-bs.eyeLookUpRight)/2;
+  return[x,y,down,nx,ny,f[1].x,f[1].y,x*x,y*y,x*y];
+}
+function solve(A,b){
+  const n=b.length;
+  for(let i=0;i<n;i++){
+    for(let r=i+1;r<n;r++){
+      const k=A[r][i]/A[i][i];
+      for(let c=i;c<n;c++)A[r][c]-=k*A[i][c];
+      b[r]-=k*b[i];
+    }
+  }
+  const x=Array(n);
+  for(let i=n-1;i>=0;i--){let s=b[i];for(let c=i+1;c<n;c++)s-=A[i][c]*x[c];x[i]=s/A[i][i]}
+  return x;
+}
+function train(data){
+  const n=data[0].f.length;
+  const mean=[...Array(n)].map((_,i)=>data.reduce((s,d)=>s+d.f[i],0)/data.length);
+  const sd=mean.map((m,i)=>Math.sqrt(data.reduce((s,d)=>s+(d.f[i]-m)**2,0)/data.length)||1);
+  S={mean,sd};
+  const X=data.map(d=>norm(d.f));
+  W=['x','y'].map(axis=>{
+    const A=[...Array(n+1)].map((_,i)=>[...Array(n+1)].map((_,j)=>X.reduce((s,r)=>s+r[i]*r[j],0)+(i===j&&i?data.length*.02:0)));
+    const b=[...Array(n+1)].map((_,i)=>X.reduce((s,r,k)=>s+r[i]*data[k][axis],0));
+    return solve(A,b);
+  });
+}
+const norm=f=>[1,...f.map((x,i)=>(x-S.mean[i])/S.sd[i])];
+
+function calibrate(){
+  const P=[];for(const y of [.08,.5,.92])for(const x of [.06,.5,.94])P.push([x,y]);
+  cal={P,i:0,t:performance.now(),data:[]};
+  $('cal').style.display='block';$('gaze').style.display='none';W=null;
+  document.activeElement.blur();
+}
+function calStep(vec,blinking,now){
+  const[x,y]=cal.P[cal.i],t=now-cal.t;
+  $('dot').style.left=x*100+'%';$('dot').style.top=y*100+'%';
+  $('info').textContent='به نقطه نگاه کنید ('+(cal.i+1)+' از 9)';
+  if(t>1000&&vec&&!blinking)cal.data.push({f:vec,x:x*innerWidth,y:y*innerHeight});
+  if(t>2600){
+    cal.i++;cal.t=now;
+    if(cal.i===9){
+      if(cal.data.length>50){train(cal.data);$('gaze').style.display='block';$('status').textContent='آماده! با پلک زدن تایپ کنید'}
+      else $('status').textContent='صورت دیده نشد. دوباره کالیبره کنید';
+      cal=null;$('cal').style.display='none';
+    }
+  }
+}
+function setHover(k){
+  if(k===hover)return;
+  hover?.classList.remove('hover');hover=k;k?.classList.add('hover');
+}
+function look(vec){
+  const n=norm(vec),a=$('sg').value/100;
+  const px=W[0].reduce((s,w,i)=>s+w*n[i],0),py=W[1].reduce((s,w,i)=>s+w*n[i],0);
+  gx+=(px-gx)*a;gy+=(py-gy)*a;
+  $('gaze').style.left=gx+'px';$('gaze').style.top=gy+'px';
+  let best=null,bd=1e9,cd=1e9;
+  for(const k of document.querySelectorAll('.key')){
+    const r=k.getBoundingClientRect();
+    const d=Math.hypot(gx-(r.left+r.width/2),gy-(r.top+r.height/2));
+    if(d<bd){bd=d;best=k}
+    if(k===hover)cd=d;
+  }
+  if(bd>170)setHover(null);
+  else if(bd<cd-18)setHover(best);
+}
+function frame(){
+  requestAnimationFrame(frame);
+  if(v.readyState<2||v.currentTime===last)return;
+  last=v.currentTime;
+  const now=performance.now(),r=ai.detectForVideo(v,now),f=r.faceLandmarks[0];
+  if(pts.width!==v.videoWidth){pts.width=v.videoWidth;pts.height=v.videoHeight;$('cam').style.aspectRatio=v.videoWidth+'/'+v.videoHeight}
+  g.clearRect(0,0,pts.width,pts.height);
+  if(!f){if(cal)calStep(null,false,now);setHover(null);closedAt=0;return}
+  for(const[i,col,s] of [[33,'#0f8',3],[133,'#0f8',3],[159,'#0f8',3],[145,'#0f8',3],[362,'#0f8',3],[263,'#0f8',3],[386,'#0f8',3],[374,'#0f8',3],[468,'#ff0',5],[473,'#ff0',5],[1,'#f36',7]]){
+    g.fillStyle=col;g.beginPath();g.arc(f[i].x*pts.width,f[i].y*pts.height,s,0,7);g.fill();
+  }
+  const bs={};for(const c of r.faceBlendshapes[0].categories)bs[c.categoryName]=c.score;
+  const blink=Math.min(bs.eyeBlinkLeft,bs.eyeBlinkRight),limit=1-$('sb').value/100;
+  const closed=blink>limit,blinking=blink>limit*.6;
+  const vec=vector(f,bs);
+  if(cal){calStep(vec,blinking,now);return}
+  if(closed){closedAt||=now}
+  else if(closedAt){
+    const t=now-closedAt;closedAt=0;
+    if(t>110&&t<900&&now>cool&&hover){const k=hover;setHover(null);press(k);cool=now+800}
+  }
+  if(W&&!blinking&&!closedAt&&now>cool)look(vec);
+}
+build();
+$('start').onclick=calibrate;
+try{
+  v.srcObject=await navigator.mediaDevices.getUserMedia({video:{width:1280,height:720,facingMode:'user'}});
+  await v.play();
+  const CDN='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+  const T=await import(CDN+'/vision_bundle.mjs');
+  const fs=await T.FilesetResolver.forVisionTasks(CDN+'/wasm');
+  const make=d=>T.FaceLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',delegate:d},runningMode:'VIDEO',numFaces:1,outputFaceBlendshapes:true});
+  ai=await make('GPU').catch(()=>make('CPU'));
+  $('start').disabled=false;$('status').textContent='سر را ثابت نگه دارید و شروع را بزنید';
+  frame();
+}catch(e){$('status').textContent='خطا: '+e.message}
+</script>
+</body>
+</html>
