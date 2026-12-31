@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+fetch('strings.html',{cache:'no-store'})
+.then(r=>{if(!r.ok)throw 0;return r.text()})
+.then(t=>{
+  t=t.replace('(near(p)?.45:.27)','(near(p)?.65:.45)');
+  document.open();document.write(t);document.close();
+})
+.catch(()=>document.body.textContent='strings.html پیدا نشد');
+</script>
