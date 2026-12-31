@@ -1,0 +1,168 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>X-ray</title>
+<style>
+body{margin:0;background:#000;overflow:hidden;color:#fff;font-family:system-ui;direction:rtl}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+video{position:fixed;width:2px;height:2px;opacity:0}
+#msg{position:fixed;top:45%;width:100%;text-align:center}
+#bar{position:fixed;bottom:30px;width:100%;display:flex;justify-content:center;gap:8px}
+button{padding:10px 14px;border-radius:30px;border:1px solid #fff8;background:#0008;color:#fff;font:inherit}
+</style>
+<video id="v" playsinline muted autoplay></video>
+<canvas id="c"></canvas>
+<div id="msg">در حال آماده‌سازی…</div>
+<div id="bar"><button id="undo">حذف آخرین</button><button id="clear">حذف همه</button><button id="flip">چرخش دوربین</button></div>
+<script type="module">
+const $=id=>document.getElementById(id),v=$('v'),c=$('c'),g=c.getContext('2d');
+const CDN='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const M='https://storage.googleapis.com/mediapipe-models/';
+let handAI,faceAI,poseAI,stream,facing='user',last=-1,tick=0,hands=[],face,body;
+let wins=[],cur,anchor,pen,grab,n=0,lost=0,two=false;
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const mix=(a,b,t)=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
+const rect=(a,b)=>({x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),w:Math.abs(a.x-b.x),h:Math.abs(a.y-b.y)});
+function finish(){
+  if(cur&&(cur.w<40||cur.h<40))wins=wins.filter(w=>w!==cur);
+  cur=anchor=null;lost=n=0;
+}
+const reset=()=>{wins=[];cur=anchor=grab=null;two=false;n=lost=0};
+async function camera(){
+  stream?.getTracks().forEach(t=>t.stop());
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720}}});
+  v.srcObject=stream;await v.play();
+}
+function gestures(){
+  const fist=h=>[[8,5],[12,9],[16,13],[20,17]].every(([t,m])=>dist(h[t],h[0])<dist(h[m],h[0])*1.2);
+  const pins=hands.filter(h=>!fist(h)&&dist(h[4],h[8])<dist(h[0],h[9])*(cur?.5:.3)).map(h=>mix(h[4],h[8],.5));
+  for(const p of hands.filter(fist).map(h=>h[9])){
+    if(grab&&dist(p,grab.p)<150){grab.w.x+=p.x-grab.p.x;grab.w.y+=p.y-grab.p.y;grab.p=p;finish();return}
+    const w=wins.findLast(w=>p.x>w.x-40&&p.x<w.x+w.w+40&&p.y>w.y-40&&p.y<w.y+w.h+40);
+    if(w){grab={w,p};finish();return}
+  }
+  grab=null;
+  if(pins.length===2){
+    if(!cur){cur={};wins.push(cur)}
+    two=true;anchor=null;Object.assign(cur,rect(...pins));return;
+  }
+  if(two){if(!pins.length){two=false;finish()}return}
+  const p=anchor?pins.find(q=>dist(q,pen)<200):pins[0];
+  if(p){
+    lost=0;
+    if(!anchor){if(++n<3)return;anchor=p;cur={};wins.push(cur)}
+    pen=p;Object.assign(cur,rect(anchor,p));
+  }else{
+    n=0;
+    if(anchor&&++lost>4)finish();
+  }
+}
+const path=(pts,close)=>{g.beginPath();pts.forEach(p=>g.lineTo(p.x,p.y));if(close)g.closePath()};
+const line=(pts,w,col='#fff')=>{path(pts);g.lineWidth=w;g.strokeStyle=col;g.stroke()};
+const shape=(pts,col)=>{path(pts,true);g.fillStyle=col;g.fill()};
+const dot=(p,r,col='#fff')=>{g.beginPath();g.arc(p.x,p.y,r,0,7);g.fillStyle=col;g.fill()};
+function bone(a,b,w){
+  const p=mix(a,b,.1),q=mix(a,b,.9);
+  line([p,q],w);dot(p,w*.9);dot(q,w*.8);
+}
+function handBones(h){
+  const s=dist(h[0],h[9]);
+  for(let f=0;f<5;f++){
+    const b=1+f*4,k=[h[0],h[b],h[b+1],h[b+2],h[b+3]];
+    for(let i=0;i<4;i++)bone(k[i],k[i+1],s*(.11-i*.016));
+  }
+  for(const i of [1,5,9,13,17])dot(mix(h[0],h[i],.2),s*.09);
+}
+function bodyBones(p){
+  const ok=(...i)=>i.every(k=>p[k].v>.5);
+  if(!ok(11,12))return;
+  const s=dist(p[11],p[12]),neck=mix(p[11],p[12],.5);
+  let down={x:-(p[12].y-p[11].y),y:p[12].x-p[11].x};
+  if(down.y<0)down={x:-down.x,y:-down.y};
+  const hip=ok(23,24)?mix(p[23],p[24],.5):{x:neck.x+down.x*1.4,y:neck.y+down.y*1.4};
+  const ax={x:(p[12].x-p[11].x)/s,y:(p[12].y-p[11].y)/s};
+  const side=(c,d)=>({x:c.x+ax.x*d,y:c.y+ax.y*d});
+  for(let i=0;i<7;i++){
+    const m=mix(neck,hip,.08+i*.085),w=s*(.34+.12*Math.sin((i+1)/8*Math.PI));
+    for(const d of [-1,1])line([m,side({x:m.x,y:m.y-s*.02},d*w*.7),side({x:m.x,y:m.y+s*.1},d*w),side({x:m.x,y:m.y+s*.16},d*w*.45)],s*.028);
+  }
+  line([neck,mix(neck,hip,.4)],s*.07);
+  for(let i=-2;i<17;i++){
+    const m=mix(neck,hip,i/17);
+    line([side(m,-s*.065),side(m,s*.065)],s*.045);
+  }
+  dot(hip,s*.07);
+  for(const [i,d] of [[11,-1],[12,1]]){bone(neck,p[i],s*.045);shape([p[i],mix(p[i],neck,.55),mix(p[i],hip,.3)],'#fff8')}
+  for(const d of [-1,1]){
+    const e=side(hip,d*s*.36);
+    shape([side(hip,d*s*.06),{x:e.x,y:e.y-s*.18},e,{x:hip.x,y:hip.y+s*.2}],'#fffc');
+  }
+  for(const [a,b,d] of [[11,13,0],[12,14,0],[23,25,0],[24,26,0],[13,15,1],[14,16,1],[25,27,1],[26,28,1]]){
+    if(!ok(a,b))continue;
+    if(!d)bone(p[a],p[b],s*.085);
+    else for(const k of [-s*.035,s*.035])bone(side(p[a],k),side(p[b],k*.7),s*.038);
+  }
+  for(const [a,t] of [[27,31],[28,32]])if(ok(a,t))for(const k of [-.08,0,.08])bone(p[a],side(p[t],k*s),s*.03);
+}
+function skull(f){
+  const at=a=>a.map(i=>f[i]),W=dist(f[234],f[454]);
+  const top=at([10,338,297,332,284,251,389,356,454,323,345,425,291,13,61,205,116,93,234,127,162,21,54,103,67,109]);
+  top[0]=mix(f[152],f[10],1.2);
+  shape(top,'#ffffffd0');
+  for(const e of [[33,160,158,133,153,144],[362,385,387,263,373,380]]){
+    const q=at(e),m=mix(q[0],q[3],.5);
+    shape(q.map(p=>({x:m.x+(p.x-m.x)*1.45,y:m.y+(p.y-m.y)*3})),'#111');
+  }
+  shape(at([195,129,98,2,327,358]),'#111');
+  shape(at([61,191,80,81,82,13,312,311,310,415,291,324,318,402,317,14,87,178,88,95]),'#111');
+  shape(at([132,172,136,150,149,176,148,152,377,400,378,379,365,397,361,291,321,314,17,84,91,61]),'#ffffffd0');
+  for(const i of [80,81,82,13,312,311,310])line([f[i],mix(f[i],f[164],.5)],W*.035);
+  for(const i of [88,178,87,14,317,402,318])line([f[i],mix(f[i],f[18],.5)],W*.033);
+}
+function frame(){
+  requestAnimationFrame(frame);
+  if(v.readyState<2)return;
+  const d=Math.min(devicePixelRatio,2),W=innerWidth,H=innerHeight;
+  if(c.width!==Math.round(W*d)||c.height!==Math.round(H*d)){c.width=Math.round(W*d);c.height=Math.round(H*d);reset()}
+  g.setTransform(d,0,0,d,0,0);
+  const k=Math.max(W/v.videoWidth,H/v.videoHeight),vw=v.videoWidth*k,vh=v.videoHeight*k,ox=(W-vw)/2,oy=(H-vh)/2,mir=facing==='user';
+  g.save();if(mir){g.translate(W,0);g.scale(-1,1)}g.drawImage(v,ox,oy,vw,vh);g.restore();
+  if(!handAI)return;
+  if(v.currentTime!==last){
+    last=v.currentTime;
+    const t=performance.now(),map=l=>l.map(p=>{const x=ox+p.x*vw;return{x:mir?W-x:x,y:oy+p.y*vh,v:p.visibility}});
+    hands=handAI.detectForVideo(v,t).landmarks.map(map);
+    gestures();
+    if(wins.length){
+      if(++tick%2){if(faceAI){const r=faceAI.detectForVideo(v,t).faceLandmarks[0];face=r&&map(r)}}
+      else if(poseAI){const r=poseAI.detectForVideo(v,t).landmarks[0];body=r&&map(r)}
+    }
+  }
+  g.lineCap=g.lineJoin='round';
+  for(const w of wins){
+    g.save();g.beginPath();g.rect(w.x,w.y,w.w,w.h);g.clip();
+    g.fillStyle='rgba(0,15,35,.55)';g.fillRect(w.x,w.y,w.w,w.h);
+    if(body)bodyBones(body);
+    if(face)skull(face);
+    hands.forEach(handBones);
+    g.restore();
+    g.strokeStyle=grab?.w===w?'#7fe0ff':'#fff';g.lineWidth=2;g.strokeRect(w.x,w.y,w.w,w.h);
+  }
+}
+$('clear').onclick=reset;
+$('undo').onclick=()=>{wins.pop();cur=anchor=grab=null};
+$('flip').onclick=async()=>{facing=facing==='user'?'environment':'user';reset();await camera()};
+try{
+  await camera();frame();
+  const T=await import(CDN+'/vision_bundle.mjs');
+  const fs=await T.FilesetResolver.forVisionTasks(CDN+'/wasm');
+  const make=(K,file,extra)=>{
+    const o=d=>({baseOptions:{modelAssetPath:M+file,delegate:d},runningMode:'VIDEO',...extra});
+    return K.createFromOptions(fs,o('GPU')).catch(()=>K.createFromOptions(fs,o('CPU')));
+  };
+  handAI=await make(T.HandLandmarker,'hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',{numHands:2});
+  faceAI=await make(T.FaceLandmarker,'face_landmarker/face_landmarker/float16/1/face_landmarker.task');
+  poseAI=await make(T.PoseLandmarker,'pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task');
+  $('msg').remove();
+}catch(e){$('msg').textContent='خطا: '+e.message}
+</script>
