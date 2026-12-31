@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+function skin(h,g){
+  const c=skin.c||(skin.c=document.createElement('canvas'));
+  c.width=g.canvas.width;c.height=g.canvas.height;
+  const k=c.getContext('2d');
+  k.setTransform(g.getTransform());
+  const s=Math.hypot(h[9].x-h[0].x,h[9].y-h[0].y);
+  k.strokeStyle=k.fillStyle='#e6eef8';
+  k.lineCap=k.lineJoin='round';
+  const line=(p,w)=>{k.beginPath();p.forEach(q=>k.lineTo(q.x,q.y));k.lineWidth=w;k.stroke()};
+  const palm=[0,1,2,5,9,13,17].map(i=>h[i]);
+  k.beginPath();palm.forEach(q=>k.lineTo(q.x,q.y));k.closePath();k.fill();
+  line([...palm,h[0]],s*.42);
+  for(let f=0;f<5;f++){
+    const b=1+f*4,w=f?s*.31:s*.4;
+    for(let i=0;i<3;i++)line([h[b+i],h[b+i+1]],w*(1-i*.07));
+  }
+  line([h[0],{x:h[0].x*1.7-h[9].x*.7,y:h[0].y*1.7-h[9].y*.7}],s*.75);
+  g.save();g.setTransform(1,0,0,1,0,0);
+  g.globalAlpha=.94;g.shadowColor='#fff';g.shadowBlur=18;
+  g.drawImage(c,0,0);
+  g.restore();
+}
+fetch('hud.html',{cache:'no-store'})
+.then(r=>{if(!r.ok)throw 0;return r.text()})
+.then(t=>{
+  t=t.replace('const changes=[',"const changes=[['rgba(255,255,255,.95)','rgba(60,80,120,.95)'],['hands.forEach(handBones);','hands.forEach(h=>skin(h,g));hands.forEach(handBones);'],");
+  document.open();document.write(t);document.close();
+})
+.catch(()=>document.body.textContent='hud.html پیدا نشد');
+</script>
