@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="fa">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Hand Particles</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#05060c}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+video{position:fixed;width:1px;height:1px;opacity:0}
+#msg{position:fixed;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom));text-align:center;color:#7fa8d8;font:13px sans-serif;direction:rtl}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<video id="v" playsinline muted autoplay></video>
+<div id="msg">در حال روشن کردن دوربین…</div>
+<script type="module">
+const cv=document.getElementById('c'),ctx=cv.getContext('2d'),video=document.getElementById('v'),msg=document.getElementById('msg');
+let W,H,D;
+function resize(){D=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*D;cv.height=H*D;ctx.setTransform(D,0,0,D,0,0)}
+addEventListener('resize',resize);resize();
+
+const ROWS=40,COLS=72,GRID=ROWS*COLS,N=GRID+900,R=Math.random,TAU=Math.PI*2;
+const shapes={scatter:[],planet:[],globe:[]};
+for(let i=0;i<N;i++){
+  shapes.scatter.push([(R()-.5)*7,(R()-.5)*5,(R()-.5)*4]);
+  if(i%3==0){ // core
+    const u=R()*2-1,a=R()*TAU,s=Math.sqrt(1-u*u),r=.32*Math.cbrt(R());
+    shapes.planet.push([r*s*Math.cos(a),r*u,r*s*Math.sin(a)]);
+  }else{ // ring
+    const a=R()*TAU,r=.62+R()*.3;
+    shapes.planet.push([r*Math.cos(a),(R()-.5)*.08,r*Math.sin(a)]);
+  }
+  if(i<GRID){
+    const lat=((i/COLS|0)+.5)/ROWS*Math.PI,lon=(i%COLS)/COLS*TAU,s=Math.sin(lat);
+    shapes.globe.push([s*Math.cos(lon),Math.cos(lat),s*Math.sin(lon)]);
+  }else{ // outer band
+    const a=R()*TAU,r=1.25+R()*.5;
+    shapes.globe.push([r*Math.cos(a),(R()-.5)*.1,r*Math.sin(a)]);
+  }
+}
+const P=shapes.scatter.map(p=>({x:p[0],y:p[1],z:p[2],k:.04+R()*.08}));
+
+let mode='scatter',size=1,target=1,cx=0,cy=0,tx=0,ty=0,hand=null;
+
+function draw(t){
+  ctx.globalCompositeOperation='source-over';
+  ctx.fillStyle='rgba(5,6,12,.45)';ctx.fillRect(0,0,W,H);
+  ctx.globalCompositeOperation='lighter';
+  size+=(target-size)*.1;cx+=(tx-cx)*.1;cy+=(ty-cy)*.1;
+  const unit=Math.min(W,H)*.32,spin=t*.0004,tilt=mode=='planet'?.6:.35;
+  const cs=Math.cos(spin),sn=Math.sin(spin),ct=Math.cos(tilt),st=Math.sin(tilt),cr=Math.cos(-.4),sr=Math.sin(-.4);
+  const s=mode=='scatter'?1:size,shape=shapes[mode];
+  if(mode=='planet'){
+    const x=W/2+cx,y=H/2+cy,r=unit*.42*s,g=ctx.createRadialGradient(x,y,0,x,y,r);
+    g.addColorStop(0,'rgba(40,90,255,.35)');g.addColorStop(.7,'rgba(30,60,220,.18)');g.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle=g;ctx.beginPath();ctx.arc(x,y,r,0,TAU);ctx.fill();
+  }
+  for(let i=0;i<N;i++){
+    const p=P[i],q=shape[i];
+    let x=q[0],y=q[1],z=q[2];
+    if(mode=='scatter'){y+=Math.sin(t*.001+i)*.08;x+=Math.cos(t*.0007+i)*.08}
+    else{const a=x*cs-z*sn,b=x*sn+z*cs;x=a;z=b}
+    p.x+=(x-p.x)*p.k;p.y+=(y-p.y)*p.k;p.z+=(z-p.z)*p.k;
+    let X=p.x,Y=p.y,Z=p.z;
+    if(mode!='scatter'){
+      const y2=Y*ct-Z*st;Z=Y*st+Z*ct;Y=y2;
+      const x2=X*cr-Y*sr;Y=X*sr+Y*cr;X=x2;
+    }
+    const d=4-Z*Math.min(s,1.6);if(d<.5)continue;
+    const f=4/d,px=W/2+cx+X*unit*s*f,py=H/2+cy+Y*unit*s*f;
+    const big=i%23==0,w=(big?3.2:1.3)*f*Math.sqrt(s);
+    ctx.fillStyle=big?'#4fb4ff':i%3==0?'rgba(80,110,255,.8)':'rgba(110,190,235,.6)';
+    ctx.fillRect(px,py,w,w);
+  }
+  drawHand();
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+
+// hand skeleton
+const BONES=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[0,9],[9,10],[10,11],[11,12],[0,13],[13,14],[14,15],[15,16],[0,17],[17,18],[18,19],[19,20],[5,9],[9,13],[13,17]];
+function screenPoint(l){ // mirrored, cover fit
+  const vw=video.videoWidth,vh=video.videoHeight,k=Math.max(W/vw,H/vh);
+  return [W/2+(.5-l.x)*vw*k,H/2+(l.y-.5)*vh*k];
+}
+function drawHand(){
+  if(!hand)return;
+  const pts=hand.map(screenPoint);
+  ctx.strokeStyle='rgba(170,215,255,.45)';ctx.lineWidth=1.2;ctx.beginPath();
+  for(const [a,b] of BONES){ctx.moveTo(...pts[a]);ctx.lineTo(...pts[b])}
+  ctx.stroke();ctx.fillStyle='#cfe8ff';
+  for(const [x,y] of pts)ctx.fillRect(x-2,y-2,4,4);
+}
+
+function gesture(l){
+  const vw=video.videoWidth,vh=video.videoHeight;
+  const dist=(a,b)=>Math.hypot((l[a].x-l[b].x)*vw,(l[a].y-l[b].y)*vh);
+  const palm=dist(0,9)||1;
+  const open=[[12,10],[16,14],[20,18]].filter(([tip,mid])=>dist(0,tip)>dist(0,mid)*1.15).length;
+  const gap=dist(4,8)/palm;
+  if(open>=2){mode='scatter';target=1}
+  else if(gap<(mode=='globe'?.35:.5)){mode='planet';target=1}
+  else{mode='globe';target=.5+Math.min(Math.max(gap-.4,0),1.4)*1.4}
+  const [x,y]=screenPoint(l[9]);
+  tx=(x-W/2)*.35;ty=(y-H/2)*.35;
+}
+
+// tap to change shape (works without camera)
+cv.addEventListener('pointerdown',()=>{
+  mode={scatter:'planet',planet:'globe',globe:'scatter'}[mode];
+  target=mode=='globe'?1.4:1;
+  if(!video.srcObject)start();
+});
+
+let tracker,busy=false;
+async function start(){
+  if(busy)return;busy=true;
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:640,height:480},audio:false});
+    video.srcObject=stream;await video.play();
+    msg.textContent='در حال بارگذاری تشخیص دست…';
+    const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const {HandLandmarker,FilesetResolver}=await import(base+'/vision_bundle.mjs');
+    tracker=await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(base+'/wasm'),{
+      baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:'GPU'},
+      runningMode:'VIDEO',numHands:1});
+    msg.textContent='دست باز: پخش ذرات • دو انگشت بسته: سیاره • دو انگشت باز: کره';
+    let last=-1;
+    (function loop(){
+      if(video.currentTime!==last){
+        last=video.currentTime;
+        const res=tracker.detectForVideo(video,performance.now());
+        hand=res.landmarks[0]||null;
+        if(hand)gesture(hand);
+      }
+      requestAnimationFrame(loop);
+    })();
+  }catch(e){
+    console.error(e);busy=false;
+    if(video.srcObject){video.srcObject.getTracks().forEach(t=>t.stop());video.srcObject=null}
+    msg.textContent='دوربین یا تشخیص دست راه نیفتاد. اجازهٔ دوربین را بده و روی صفحه بزن.';
+  }
+}
+start();
+</script>
+</body>
+</html>
