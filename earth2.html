@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="fa">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Hand Earth</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#000}
+video,canvas{position:fixed;inset:0;width:100%;height:100%}
+video{object-fit:cover;transform:scaleX(-1)}
+#msg{position:fixed;left:10px;right:10px;bottom:calc(14px + env(safe-area-inset-bottom));text-align:center;color:#fff;font:14px sans-serif;direction:rtl;text-shadow:0 1px 4px #000}
+</style>
+</head>
+<body>
+<video id="v" playsinline muted autoplay></video>
+<canvas id="c"></canvas>
+<div id="msg">در حال روشن کردن دوربین…</div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+const video=document.getElementById('v'),canvas=document.getElementById('c'),msg=document.getElementById('msg');
+
+const renderer=new THREE.WebGLRenderer({canvas,alpha:true,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+const scene=new THREE.Scene(),cam=new THREE.OrthographicCamera(0,1,0,-1,-3000,3000);
+let W,H;
+function resize(){W=innerWidth;H=innerHeight;renderer.setSize(W,H,false);cam.right=W;cam.bottom=-H;cam.updateProjectionMatrix()}
+addEventListener('resize',resize);resize();
+
+const tex=new THREE.TextureLoader().load('https://cdn.jsdelivr.net/npm/three-globe@2.31.1/example/img/earth-blue-marble.jpg');
+tex.colorSpace=THREE.SRGBColorSpace;
+const earth=new THREE.Mesh(new THREE.SphereGeometry(1,64,64),new THREE.MeshStandardMaterial({map:tex,roughness:.8}));
+const tilt=new THREE.Group();tilt.add(earth);tilt.rotation.x=.35;tilt.visible=false;scene.add(tilt);
+scene.add(new THREE.AmbientLight(0xffffff,1.5));
+const sun=new THREE.DirectionalLight(0xffffff,1.8);sun.position.set(-1,1,1);scene.add(sun);
+
+const goal={x:W/2,y:H/2,r:70};
+const now={x:W/2,y:H/2,r:70};
+let spin=.008,lastX=null;
+
+function toScreen(l){ // mirrored, cover fit
+  const vw=video.videoWidth,vh=video.videoHeight,k=Math.max(W/vw,H/vh);
+  return {x:W/2+(.5-l.x)*vw*k,y:H/2+(l.y-.5)*vh*k};
+}
+function read(lm){
+  const p=lm.map(toScreen),d=(a,b)=>Math.hypot(p[a].x-p[b].x,p[a].y-p[b].y);
+  const open=[[8,6],[12,10],[16,14],[20,18]].filter(([t,m])=>d(0,t)>d(0,m)*1.15).length;
+  return {p,open,palm:d(0,9)||1,gap:d(4,8),x:p[9].x,y:p[9].y};
+}
+function update(list){
+  const hands=list.map(read);
+  if(!hands.length){tilt.visible=false;lastX=null;return}
+  const near=h=>Math.hypot(h.x-now.x,h.y-now.y);
+  // the open palm holds the earth
+  const holder=hands.filter(h=>h.open>=3).sort((a,b)=>near(a)-near(b))[0];
+  const other=hands.find(h=>h!==holder);
+  if(holder){
+    tilt.visible=true;
+    goal.x=holder.x;
+    goal.y=holder.y-holder.palm*.6-goal.r;
+  }
+  if(other&&other.open<3){ // pinch hand sets the size
+    const g=Math.min(Math.max(other.gap/other.palm-.25,0),1.6);
+    goal.r=35+g*Math.min(W,H)*.22;
+    tilt.visible=true;
+  }
+  if(other&&other.open>=3){ // second open hand spins it
+    if(lastX!==null)spin+=(other.x-lastX)*.0006;
+    lastX=other.x;
+  }else lastX=null;
+}
+
+renderer.setAnimationLoop(()=>{
+  now.x+=(goal.x-now.x)*.25;now.y+=(goal.y-now.y)*.25;now.r+=(goal.r-now.r)*.18;
+  spin+=(.008-spin)*.02;
+  earth.rotation.y+=spin;
+  tilt.position.set(now.x,-now.y,0);
+  tilt.scale.setScalar(now.r);
+  renderer.render(scene,cam);
+});
+
+let busy=false;
+async function start(){
+  if(busy)return;busy=true;
+  try{
+    video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:1280,height:720},audio:false});
+    await video.play();
+    msg.textContent='در حال بارگذاری تشخیص دست…';
+    const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const {HandLandmarker,FilesetResolver}=await import(base+'/vision_bundle.mjs');
+    const tracker=await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(base+'/wasm'),{
+      baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:'GPU'},
+      runningMode:'VIDEO',numHands:2});
+    msg.textContent='کف دست باز: زمین • دو انگشت دست دیگر: اندازه';
+    let last=-1;
+    (function loop(){
+      if(video.currentTime!==last){
+        last=video.currentTime;
+        update(tracker.detectForVideo(video,performance.now()).landmarks);
+      }
+      requestAnimationFrame(loop);
+    })();
+  }catch(e){
+    console.error(e);busy=false;
+    msg.textContent='دوربین یا تشخیص دست راه نیفتاد. اجازهٔ دوربین را بده و روی صفحه بزن.';
+  }
+}
+addEventListener('pointerdown',()=>start());
+start();
+</script>
+</body>
+</html>
